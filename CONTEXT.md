@@ -9,7 +9,7 @@ A recording recognized as one shared item in the personal library, regardless of
 _Avoid_: Playlist copy, download
 
 **Audio file**:
-The local audio belonging to a library track. It is distinct from the online entry that requested it.
+The one file a library track plays: in managed storage for downloads and imports, or where Rekordbox already had it for adopted tracks. It is distinct from the online entry that requested it.
 
 **Source entry**:
 A provider's identified track listing, such as a Spotify track or a SoundCloud upload. Different source entries may refer to the same recording, but similar names alone do not establish that relationship.
@@ -43,8 +43,11 @@ An established relationship between a source entry and a library track that can 
 **Suggested match**:
 A unique artist/title/compatible-duration candidate presented for approval. It is not a confirmed relationship until approved.
 
+**Managed entry**:
+An entry rbx placed in a mirrored Rekordbox playlist. Only managed entries follow online removals and order.
+
 **Local-only membership**:
-An entry already present in a mirrored Rekordbox playlist that has no confirmed relationship to the online playlist. It remains until explicitly removed.
+Any other entry in a mirrored Rekordbox playlist. rbx never removes it; it follows the managed entries in its existing order.
 
 **Library snapshot**:
 A recoverable version of the personal library, including its audio, preparation, playlists, and source relationships.

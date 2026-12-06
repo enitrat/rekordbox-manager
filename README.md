@@ -1,79 +1,73 @@
 # Rekordbox Manager
 
-A CLI for hobby DJs: follow online playlists, acquire available audio once, mirror playlists into Rekordbox, and back up the library for recovery on another computer.
+`rbx` is a command-line tool for a hobby DJ who curates in Spotify and SoundCloud and prepares in Rekordbox. It follows online playlists, acquires each track once, mirrors the playlists into Rekordbox without touching cues or analysis, and writes verified backups you can restore on another Mac.
 
-The first implementation is macOS-oriented and uses isolated spotDL/yt-dlp and pyrekordbox adapters. `rbx` is the command name.
-
-## Quick start
+## Install
 
 ```sh
 uv tool install .
-rbx setup --install
-rbx adopt --dry-run
-rbx follow https://open.spotify.com/playlist/…
-rbx sync
-rbx status
-rbx backup --destination "$HOME/Library/Mobile Documents/com~apple~CloudDocs/rbx-backups"
+brew install ffmpeg
+rbx setup --backup-destination "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Music/RekordboxManager-backups"
+rbx doctor
 ```
 
-Use `rbx --json` (or put `--json` after a command) for versioned agent output. `rbx doctor` checks all dependencies. Close Rekordbox before sync applies database changes; downloaded audio remains resumable if Rekordbox is open.
+The library lives in `~/Music/RekordboxManager` (set `RBX_LIBRARY` or pass `--library` to change it). Music, credentials, and backups never belong in this repository.
 
-The library state defaults to `~/Music/RekordboxManager`; set `RBX_LIBRARY` or pass `--library`. The working library and backups are deliberately outside this source repository.
-
-When an online playlist is connected to a non-empty Rekordbox playlist, `rbx` requires a reviewed reconciliation before sync can change membership. It reuses exact identities and identical audio automatically, offers unique artist/title/duration matches for approval, and preserves every unmatched local entry.
-
-## Adopting an existing Rekordbox collection
-
-`rbx adopt` is the backsync path for tracks you already imported and prepared in Rekordbox:
+## Everyday use
 
 ```sh
-rbx adopt --dry-run --json   # inspect what will be adopted
-rbx adopt                    # copy recognized local audio into managed storage
+rbx adopt --dry-run              # what rbx would learn from your Rekordbox collection
+rbx adopt                        # register it in place; nothing is copied or rewritten
+rbx follow https://soundcloud.com/you/sets/weekend
+rbx sync                         # fetch, acquire, update Rekordbox; rerun to resume
 rbx status
-rbx backup --destination /path/to/iCloud-or-Google-Drive-folder
+rbx issues list
+rbx backup
 ```
 
-Adoption hashes each local Rekordbox track, creates one managed copy, and records its existing Rekordbox content ID. It does not move or delete the original file, and it does not rewrite the Rekordbox database, so cues, beatgrids, ratings, and analysis remain attached to the same Rekordbox record. Identical files represented by multiple Rekordbox records are reported for review instead of merged automatically.
+`sync` changes Rekordbox only when something differs. If Rekordbox is open at that moment, downloads are kept and the next `sync` finishes the job. `sync --dry-run` shows online changes without applying them. `sync --offline` uses the last fetched playlists and local audio.
 
-Adoption does not guess that a local track is a particular Spotify or SoundCloud entry. If you follow a playlist afterward, spotDL/yt-dlp may perform one acquisition; the downloaded result is then hash-deduplicated against the adopted file. Future syncs reuse the recorded source relationship.
-
-The adoption command imports collection tracks, not existing Rekordbox playlist memberships into the CLI's followed-playlist database. Those playlists are still preserved in the Rekordbox database and in complete snapshots. To connect a followed online playlist to an existing prepared playlist:
+## Connecting a playlist you already prepared
 
 ```sh
-rbx rekordbox playlists --json
+rbx rekordbox playlists
 rbx follow <playlist-url> --rekordbox-playlist-id <id>
-rbx reconcile "Playlist name"           # read-only review
-rbx reconcile "Playlist name" --apply --accept-suggestions
+rbx reconcile "Weekend"                                   # read-only review
+rbx reconcile "Weekend" --apply --accept-suggestions
+rbx reconcile "Weekend" --apply --match 'soundcloud:123=456'
 ```
 
-Exact content identities and identical file hashes require no approval. `--accept-suggestions` approves only unique artist/title matches with compatible duration. Ambiguous entries remain pending and can be selected explicitly:
+Known relationships and identical audio match automatically. A unique artist, title, and duration match is a suggestion that needs `--accept-suggestions`. Ambiguous entries become `match-required` issues: choose with `--match`, or `rbx issues retry ID` to acquire the online version instead.
+
+After that, the online playlist owns the entries rbx placed. Removing a track online removes only that playlist entry. Every Rekordbox entry rbx did not place stays, after the online entries, in its existing order.
+
+## Backup and restore
+
+`rbx backup` writes a snapshot with the library database, every audio file Rekordbox or the library uses, and the whole Rekordbox folder. It re-reads every copied file before it publishes the snapshot, and it deletes the partial copy if anything fails. It cannot know when iCloud or Google Drive finishes uploading.
+
+On a replacement Mac:
 
 ```sh
-rbx reconcile "Playlist name" --apply \
-  --match 'soundcloud:SOURCE_ID=REKORDBOX_CONTENT_ID'
+rbx verify  /path/to/snapshot
+rbx restore /path/to/snapshot --replace-existing
 ```
 
-Applying reconciliation places confirmed online entries in online order and keeps unmatched local entries afterward in their existing relative order. Later online removals remove only confirmed playlist memberships; audio, cues, analysis, collection records, other playlists, and local-only entries remain.
+Neither command needs an existing library. `verify` reports `snapshot-incomplete` while a cloud folder is still downloading and `snapshot-corrupt` when a file is damaged. `restore` fills `~/Music/RekordboxManager` and `~/Library/Pioneer/rekordbox` by default (`--to`, `--rekordbox-dir` to change), relocates every audio path in Rekordbox and its analysis files, and checks that each local track has audio. `--replace-existing` keeps the Rekordbox folder it replaces beside the restored one. Snapshots from every rbx version restore.
 
-To find Rekordbox playlist and content IDs for explicit mapping:
+## Agents
+
+Every command takes `--json` and prints `{"schema_version": 1, "status": "ok" | "partial" | "error", ...}` on stdout. Progress goes to stderr. Exit codes: 0 done, 2 done with work left (issues, pending review, Rekordbox open), 1 failed, 130 interrupted. rbx never prompts.
+
+## Development
 
 ```sh
-rbx rekordbox playlists --json
+uv run pytest -q
+uv run ruff check src tests
 ```
 
-Close Rekordbox before `sync` applies changes or before `backup`; read-only adoption and inventory can run while it is open.
+`tests/fixtures/v1-snapshot` was written by the first release; `test_snapshot.py` restores it so old backups keep working.
 
-The project is an early implementation. Run the test suite with `uv run pytest -q`. The encrypted-database integration test is opt-in:
-
-```sh
-RBX_TEST_DB=/path/to/disposable/master.db \
-RBX_TEST_PYTHON=/path/to/pyrekordbox-python \
-uv run pytest tests/test_rekordbox_integration.py -q
-```
-
-- [Product requirements](PRD.md): workflows, requirements, acceptance scenarios, and open questions.
-- [Domain glossary](CONTEXT.md): shared language.
-- [Decisions](docs/adr/): accepted choices and their tradeoffs.
-- [Design interview](docs/design-interview.md): the next unresolved decision to discuss.
-
-Music, credentials, personal library databases, and backups belong outside this source repository.
+- [Product requirements](PRD.md)
+- [Domain language](CONTEXT.md)
+- [Decisions](docs/adr/)
+- [Reconciliation](docs/reconciliation-ux.md)

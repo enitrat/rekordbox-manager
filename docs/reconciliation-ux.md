@@ -1,6 +1,6 @@
 # Playlist reconciliation UX
 
-Status: initial workflow implemented; interactive review and explicit local cleanup remain future work.
+Status: implemented. Interactive review and explicit local cleanup remain future work.
 
 ## Job and audience
 
@@ -83,7 +83,7 @@ rbx reconcile "L-Zwo-Goatec" --apply --accept-suggestions --no-input --json
 rbx reconcile "L-Zwo-Goatec" --apply --match 'soundcloud:SOURCE_ID=CONTENT_ID'
 ```
 
-Apply performs only the reviewed plan. If either playlist changed since the plan was calculated, it stops with `reconciliation-stale` and asks for a new review. It creates a recoverable pre-change snapshot before changing Rekordbox.
+Apply recomputes the plan from the current online playlist and Rekordbox playlist and accepts only exact matches, suggestions when `--accept-suggestions` is given, and explicit `--match` choices. Unaccepted suggestions and ambiguous entries become `match-required` issues that sync skips until they are decided. Rekordbox is read and written in one session, and rbx keeps a copy of `master.db` in `recovery/` before it writes.
 
 The resulting playlist is ordered as:
 
@@ -124,8 +124,7 @@ Removing a local playlist membership still does not delete its collection entry,
 - **Ambiguous or metadata-poor:** confident work can apply; unresolved entries remain visible.
 - **Provider incomplete or unavailable:** reconciliation/sync is non-destructive and reports the source problem.
 - **Rekordbox open:** acquisition may continue; membership apply remains pending.
-- **Plan stale:** no partial mutation; regenerate the plan.
-- **Interrupted apply:** recover or resume from recorded operation state and pre-change snapshot.
+- **Interrupted apply:** confirmed matches are already recorded; rerunning apply or sync finishes the work, and `recovery/` holds the pre-change `master.db`.
 
 ## Scope and anti-goals
 

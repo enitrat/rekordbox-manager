@@ -1,8 +1,6 @@
 # Rekordbox Manager — Product Requirements
 
-Status: product design; no implementation selected.
-
-This document records the user's accepted direction from the design conversation. Command spellings and examples are illustrative. Open decisions are explicitly separated from requirements. The historical handoff is evidence of previous experiments, not an architectural specification.
+Status: implemented for SoundCloud, YouTube, Spotify, local files, and Rekordbox 6/7 on macOS. Command spellings in the README are current; this document records requirements and the decisions still open.
 
 ## Product promise
 
@@ -168,13 +166,11 @@ Being present in Rekordbox does not, by itself, establish that analysis is compl
 
 Resolve these through focused discussion and experiments; historical scripts do not settle them.
 
-- Acquisition policy: for metadata-only sources such as Spotify, which alternate audio sources may be selected automatically, and what evidence makes the match acceptable?
+- Acquisition policy: for metadata-only sources such as Spotify, which alternate audio sources may be selected automatically, and what evidence makes the match acceptable? Today spotDL's first candidate is acquired when its duration is at least 80% of the listing; there is no review step.
 - Rekordbox integration: supported import/export versus direct database access; version compatibility, closing requirements, preservation, and automatic analysis capabilities.
 - Audio policy: minimum acceptable quality, preview detection evidence, and safe file replacement.
 - Setup: supported tool versions, isolated installation, authentication, and upgrade behavior.
-- Existing-library adoption: whether existing audio is moved, copied, or registered in place. Playlist identity and confidence behavior are specified in [the reconciliation UX](docs/reconciliation-ux.md).
 - Backup: complete snapshot contents, consistency, restore compatibility, retention, storage cost, cloud completion visibility, and optional automation.
 - Playlist lifecycle: unfollow behavior, naming conflicts, source renames, and duplicate occurrences of one source entry. Proposed unfollow default is to retain an ordinary editable Rekordbox playlist; this is not yet a separately confirmed decision.
 - Final command names, JSON schema, exit codes, and any interactive dashboard layout.
 
-The next design question is tracked in [the interview notes](docs/design-interview.md). Build feasibility should be demonstrated with a small complete sync and restore exercise before expanding provider or UI scope.

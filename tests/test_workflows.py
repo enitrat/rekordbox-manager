@@ -1,21 +1,22 @@
 from pathlib import Path
 
 import pytest
-from conftest import FakeProviders, FakeRekordbox, snapshot
+from conftest import entry, fail, online
 
-from rbx.common import Problem
-from rbx.service import Service
-
-
-def setup(library, audio):
-    providers, rb = FakeProviders(audio), FakeRekordbox()
-    return Service(library, providers=providers, rekordbox=rb), providers, rb
+from rbx.problem import Problem
 
 
-def test_shared_download_memberships_and_removal_preserve_cues(library, audio):
-    service, provider, rb = setup(library, audio)
+def flipped(audio, tmp_path, name="different.wav"):
+    data = bytearray(audio.read_bytes())
+    data[-8] ^= 1
+    (tmp_path / name).write_bytes(data)
+    return tmp_path / name
+
+
+def test_shared_track_is_acquired_once_and_removal_keeps_preparation(world):
+    service, provider, rb = world
     for name in ("A", "B"):
-        provider.playlists[name] = snapshot(name, ["one"])
+        provider.playlists[name] = online(name, ["one"])
         service.follow(name)
     service.sync()
     assert provider.downloads == 1
@@ -24,7 +25,7 @@ def test_shared_download_memberships_and_removal_preserve_cues(library, audio):
     track = next(iter(rb.tracks.values()))
     service.sync()
     assert provider.downloads == 1
-    provider.playlists["A"] = snapshot("A", [])
+    provider.playlists["A"] = online("A", [])
     service.sync()
     assert rb.playlists["soundcloud:A"] == []
     assert len(rb.playlists["soundcloud:B"]) == 1
@@ -32,24 +33,24 @@ def test_shared_download_memberships_and_removal_preserve_cues(library, audio):
     assert Path(track["path"]).exists()
 
 
-def test_failed_enumeration_preserves_memberships(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
+def test_failed_enumeration_preserves_memberships(world, library):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
     service.follow("A")
     service.sync()
     before = dict(rb.playlists)
-    provider.playlists["A"] = Problem("incomplete-playlist", "Missing page")
+    provider.playlists["A"] = fail("incomplete-playlist")
     result = service.sync()
     assert result["changes"][0]["error"]["code"] == "incomplete-playlist"
     assert rb.playlists == before
-    assert library.db.execute("SELECT COUNT(*) FROM memberships").fetchone()[0] == 1
+    assert library.one("SELECT COUNT(*) AS n FROM memberships")["n"] == 1
 
 
-def test_preview_changes_no_persisted_state(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
+def test_preview_changes_no_persisted_state(world, library):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
     service.follow("A")
-    provider.playlists["A"] = snapshot("A", ["two"])
+    provider.playlists["A"] = online("A", ["two"])
     result = service.sync(preview=True)
     assert result["changes"][0]["removed"] == ["soundcloud:one"]
     assert library.one("SELECT source_id FROM memberships")["source_id"] == "soundcloud:one"
@@ -57,11 +58,11 @@ def test_preview_changes_no_persisted_state(library, audio):
     assert not rb.tracks
 
 
-def test_open_rekordbox_resumes_without_downloading(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
+def test_open_rekordbox_resumes_without_downloading(world):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
     service.follow("A")
-    rb.failure = Problem("rekordbox-running", "Close Rekordbox")
+    rb.failure = fail("rekordbox-running")
     result = service.sync()
     assert result["errors"][0]["code"] == "rekordbox-running"
     assert result["status"]["playlists"][0]["membership_pending"]
@@ -71,19 +72,18 @@ def test_open_rekordbox_resumes_without_downloading(library, audio):
     assert not result["status"]["playlists"][0]["membership_pending"]
 
 
-def test_failure_persists_without_repeated_retry_and_local_resolution(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
-    provider.playlists["A"]["entries"][0]["title"] = "one"
+def test_failure_persists_without_repeated_retry_and_local_resolution(world, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", [entry("one", title="", artist="")])
     service.follow("A")
-    provider.failure = Problem("drm-protected", "Protected source")
+    provider.failure = fail("drm-protected")
     service.sync()
     service.sync()
     assert provider.resolutions == 1
     issue = service.issues()[0]
-    assert issue["title"] is None
-    assert issue["provider_title"] == "one"
+    assert issue["title"] == ""
     assert issue["url"] == "https://soundcloud.com/artist/one"
+    assert issue["attempts"] == 1
     service.resolve_issue(issue["id"], action="resolve", file=audio)
     service.sync()
     assert provider.resolutions == 1
@@ -91,53 +91,39 @@ def test_failure_persists_without_repeated_retry_and_local_resolution(library, a
     assert not service.issues()
 
 
-def test_import_deduplicates_identical_files_without_title_matching(library, audio, tmp_path):
-    service, provider, rb = setup(library, audio)
+def test_import_deduplicates_identical_files_without_title_matching(world, audio, tmp_path):
+    service, provider, rb = world
     first = service.import_file(audio, "Set")
     second = service.import_file(audio, "Other set")
     assert first["id"] == second["id"]
     service.sync(offline=True)
     assert len(rb.tracks) == 1
     assert len(rb.playlists) == 2
-    different = tmp_path / "different.wav"
-    content = bytearray(audio.read_bytes())
-    content[-8] ^= 1
-    different.write_bytes(content)
-    third = service.import_file(different, "Set")
+    third = service.import_file(flipped(audio, tmp_path), "Set")
     assert third["id"] != first["id"]
 
 
-def test_acquisition_provenance_shared_across_source_ids(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one", "two"])
+def test_entries_resolving_to_one_recording_share_one_track(world):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one", "two"])
     service.follow("A")
     service.sync()
     assert provider.downloads == 1
-    assert (
-        library.db.execute(
-            "SELECT COUNT(*) FROM sources WHERE acquisition_id='youtube:recording'"
-        ).fetchone()[0]
-        == 2
-    )
     assert len(rb.playlists["soundcloud:A"]) == 1
 
 
-def test_local_import_cannot_edit_online_membership(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
+def test_local_import_cannot_edit_online_membership(world, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
     service.follow("A")
-    with pytest.raises(Problem, match="online-owned"):
+    with pytest.raises(Problem, match="online source"):
         service.import_file(audio, "A")
 
 
-def test_reorder_preserves_track_identity(library, audio, tmp_path):
-    service, provider, rb = setup(library, audio)
+def test_reorder_preserves_track_identity(world, library, audio, tmp_path):
+    service, provider, rb = world
     first = service.import_file(audio, "Set")
-    different = tmp_path / "different.wav"
-    content = bytearray(audio.read_bytes())
-    content[-8] ^= 1
-    different.write_bytes(content)
-    second = service.import_file(different, "Set")
+    second = service.import_file(flipped(audio, tmp_path), "Set")
     service.sync(offline=True)
     playlist = library.playlists()[0]
     with library.db:
@@ -146,162 +132,93 @@ def test_reorder_preserves_track_identity(library, audio, tmp_path):
         )
     service.sync(offline=True)
     assert rb.playlists[playlist["id"]] == [
-        library.one("SELECT rb_id FROM tracks WHERE id=?", (second["id"],))["rb_id"],
-        library.one("SELECT rb_id FROM tracks WHERE id=?", (first["id"],))["rb_id"],
+        library.track(second["id"])["rb_id"],
+        library.track(first["id"])["rb_id"],
     ]
     assert len(rb.tracks) == 2
 
 
-def test_acquisition_metadata_replaces_provider_id_placeholder(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["2083418979"])
-
-    def resolve(source):
-        provider.resolutions += 1
-        return {
-            "id": "soundcloud:2083418979",
-            "url": "https://soundcloud.com/artist/track",
-            "title": "Stay High (Club Mix)",
-            "artist": "Ueberrest",
-            "duration": 2,
-            "downloader": "fake",
-            "settings": {},
-        }
-
-    provider.resolve = resolve
+def test_acquisition_metadata_fills_missing_listing_metadata(world, library):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", [entry("2083418979", title="", artist="")])
+    provider.found["2083418979"] = ("Stay High (Club Mix)", "Ueberrest")
     service.follow("A")
     service.sync()
-    track = library.one("SELECT title,artist FROM tracks")
-    assert track == {"title": "Stay High (Club Mix)", "artist": "Ueberrest"}
-    assert rb.tracks[next(iter(rb.tracks))]["title"] == "Stay High (Club Mix)"
+    assert library.one("SELECT title,artist FROM tracks") == {
+        "title": "Stay High (Club Mix)",
+        "artist": "Ueberrest",
+    }
+    assert next(iter(rb.tracks.values()))["title"] == "Stay High (Club Mix)"
 
 
-def test_follow_nonempty_playlist_requires_reconciliation_before_sync(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
+def test_follow_nonempty_playlist_requires_reconciliation_before_sync(world):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
     rb.playlists["rb-existing"] = ["prepared-old-track"]
-
     result = service.follow("A", rb_id="rb-existing")
-
     assert result["status"] == "reconciliation-required"
     assert result["rekordbox_playlist"]["existing_entries"] == 1
     assert result["next"] == 'rbx reconcile "A"'
-
     sync = service.sync(offline=True)
     assert sync["errors"][0]["code"] == "reconciliation-required"
     assert rb.playlists["rb-existing"] == ["prepared-old-track"]
     assert provider.downloads == 0
 
 
-def test_legacy_nonempty_mapping_requires_reconciliation_after_upgrade(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
-    service.follow("A")
+def test_empty_existing_playlist_is_connected_without_review(world):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
+    rb.playlists["rb-empty"] = []
+    assert service.follow("A", rb_id="rb-empty")["status"] == "followed"
     service.sync()
-    playlist = library.playlists("A")[0]
-    library.db.execute("DELETE FROM settings WHERE key=?", ("managed:" + playlist["id"],))
-    library.db.commit()
-    before = list(rb.playlists[playlist["rb_id"]])
-
-    result = service.sync(offline=True)
-
-    assert result["errors"][0]["code"] == "reconciliation-required"
-    assert rb.playlists[playlist["rb_id"]] == before
+    assert len(rb.playlists["rb-empty"]) == 1
 
 
-def test_reconcile_approves_unique_match_and_preserves_local_membership(library, audio):
-    service, provider, rb = setup(library, audio)
-    online = snapshot("A", ["stay-high"])
-    online["entries"][0].update(
-        {"title": "Stay High (Club Mix)", "artist": "Ueberrest", "duration": 120}
+def prepared(rb, audio, *tracks):
+    for content_id, title, artist, duration, cues in tracks:
+        rb.add(content_id, audio, title, artist, duration, cues)
+
+
+def test_reconcile_approves_unique_match_and_preserves_local_membership(world, library, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online(
+        "A", [entry("stay-high", title="Stay High (Club Mix)", artist="Ueberrest", duration=120)]
     )
-    provider.playlists["A"] = online
-    rb.tracks = {
-        "rb-match": {
-            "id": "rb-match",
-            "title": "Stay High (Club Mix)",
-            "artist": "Ueberrest",
-            "duration": 120,
-            "path": str(audio),
-            "cues": [1234, 2345],
-        },
-        "rb-local": {
-            "id": "rb-local",
-            "title": "Private edit",
-            "artist": "DJ",
-            "duration": 180,
-            "path": str(audio),
-            "cues": [999],
-        },
-    }
+    prepared(rb, audio, ("rb-match", "Stay High (Club Mix)", "Ueberrest", 120, [1234, 2345]),
+             ("rb-local", "Private edit", "DJ", 180, [999]))
     rb.playlists["rb-existing"] = ["rb-match", "rb-local"]
     service.follow("A", rb_id="rb-existing")
 
     plan = service.reconcile("A")
-
-    assert [item["source_id"] for item in plan["suggested"]] == [
-        "soundcloud:stay-high"
-    ]
+    assert [item["source_id"] for item in plan["suggested"]] == ["soundcloud:stay-high"]
     assert plan["suggested"][0]["rb_content_id"] == "rb-match"
     assert [item["rb_content_id"] for item in plan["local_only"]] == ["rb-local"]
 
     result = service.reconcile("A", apply=True, accept_suggestions=True)
-
     assert result["status"] == "reconciled"
     assert provider.downloads == 0
     assert rb.playlists["rb-existing"] == ["rb-match", "rb-local"]
     assert rb.tracks["rb-match"]["cues"] == [1234, 2345]
     linked = library.one("SELECT track_id FROM sources WHERE id='soundcloud:stay-high'")
-    assert library.one("SELECT rb_id FROM tracks WHERE id=?", (linked["track_id"],))[
-        "rb_id"
-    ] == "rb-match"
+    track = library.track(linked["track_id"])
+    assert track["rb_id"] == "rb-match"
+    assert track["path"] == str(audio)
 
 
-def test_sync_removes_managed_membership_but_keeps_new_local_extras(library, audio):
-    service, provider, rb = setup(library, audio)
-    online = snapshot("A", ["stay-high"])
-    online["entries"][0].update(
-        {"title": "Stay High", "artist": "Ueberrest", "duration": 120}
+def test_sync_removes_managed_membership_but_keeps_new_local_extras(world, library, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online(
+        "A", [entry("stay-high", title="Stay High", artist="Ueberrest", duration=120)]
     )
-    provider.playlists["A"] = online
-    rb.tracks = {
-        "rb-match": {
-            "id": "rb-match",
-            "title": "Stay High",
-            "artist": "Ueberrest",
-            "duration": 120,
-            "path": str(audio),
-            "cues": [1234],
-        },
-        "rb-local": {
-            "id": "rb-local",
-            "title": "Local old",
-            "artist": "DJ",
-            "duration": 180,
-            "path": str(audio),
-            "cues": [999],
-        },
-        "rb-later": {
-            "id": "rb-later",
-            "title": "Local later",
-            "artist": "DJ",
-            "duration": 181,
-            "path": str(audio),
-            "cues": [888],
-        },
-    }
+    prepared(rb, audio, ("rb-match", "Stay High", "Ueberrest", 120, [1234]),
+             ("rb-local", "Local old", "DJ", 180, [999]),
+             ("rb-later", "Local later", "DJ", 181, [888]))
     rb.playlists["rb-existing"] = ["rb-match", "rb-local"]
     service.follow("A", rb_id="rb-existing")
     reconciliation = service.reconcile("A", apply=True, accept_suggestions=True)
     assert reconciliation["accepted"][0]["rb_content_id"] == "rb-match"
-    playlist = library.playlists("A")[0]
-    source = library.one("SELECT track_id FROM sources WHERE id='soundcloud:stay-high'")
-    assert library.one("SELECT rb_id FROM tracks WHERE id=?", (source["track_id"],))[
-        "rb_id"
-    ] == "rb-match"
-    assert library.setting("managed:" + playlist["id"]) == ["rb-match"]
     rb.playlists["rb-existing"].append("rb-later")
-    provider.playlists["A"] = snapshot("A", [])
+    provider.playlists["A"] = online("A", [])
 
     service.sync()
 
@@ -309,122 +226,81 @@ def test_sync_removes_managed_membership_but_keeps_new_local_extras(library, aud
     assert rb.tracks["rb-match"]["cues"] == [1234]
 
 
-def test_reconcile_does_not_overwrite_playlist_changed_during_apply(library, audio):
-    service, provider, rb = setup(library, audio)
-    online = snapshot("A", ["stay-high"])
-    online["entries"][0].update(
-        {"title": "Stay High", "artist": "Ueberrest", "duration": 120}
+def test_ambiguous_matches_wait_for_explicit_choice(world, library, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online(
+        "A", [entry("same", title="Same Recording", artist="Artist", duration=120)]
     )
-    provider.playlists["A"] = online
-    rb.tracks["rb-match"] = {
-        "id": "rb-match",
-        "title": "Stay High",
-        "artist": "Ueberrest",
-        "duration": 120,
-        "path": str(audio),
-        "cues": [1234],
-    }
-    rb.playlists["rb-existing"] = ["rb-match"]
-    service.follow("A", rb_id="rb-existing")
-    rb.before_apply = lambda: rb.playlists["rb-existing"].append("rb-surprise")
-
-    result = service.reconcile("A", apply=True, accept_suggestions=True)
-
-    assert result["status"] == "reconciliation-stale"
-    assert result["sync"]["errors"][0]["code"] == "reconciliation-stale"
-    assert rb.playlists["rb-existing"] == ["rb-match", "rb-surprise"]
-    retry = service.sync(offline=True)
-    assert retry["errors"][0]["code"] == "reconciliation-required"
-    assert rb.playlists["rb-existing"] == ["rb-match", "rb-surprise"]
-
-
-def test_ambiguous_matches_wait_for_explicit_choice(library, audio):
-    service, provider, rb = setup(library, audio)
-    online = snapshot("A", ["same"])
-    online["entries"][0].update(
-        {"title": "Same Recording", "artist": "Artist", "duration": 120}
-    )
-    provider.playlists["A"] = online
-    for content_id in ("rb-one", "rb-two"):
-        rb.tracks[content_id] = {
-            "id": content_id,
-            "title": "Same Recording",
-            "artist": "Artist",
-            "duration": 120,
-            "path": str(audio),
-            "cues": [1 if content_id == "rb-one" else 2],
-        }
+    prepared(rb, audio, ("rb-one", "Same Recording", "Artist", 120, [1]),
+             ("rb-two", "Same Recording", "Artist", 120, [2]))
     rb.playlists["rb-existing"] = ["rb-one", "rb-two"]
     service.follow("A", rb_id="rb-existing")
 
-    plan = service.reconcile("A")
-    assert len(plan["ambiguous"]) == 1
+    assert len(service.reconcile("A")["ambiguous"]) == 1
     pending = service.reconcile("A", apply=True)
     assert pending["pending_sources"] == ["soundcloud:same"]
+    assert service.issues()[0]["code"] == "match-required"
     assert provider.downloads == 0
     assert rb.playlists["rb-existing"] == ["rb-one", "rb-two"]
+    service.sync()
+    assert provider.downloads == 0
 
-    applied = service.reconcile(
-        "A", apply=True, matches={"soundcloud:same": "rb-one"}
-    )
+    applied = service.reconcile("A", apply=True, matches={"soundcloud:same": "rb-one"})
     assert applied["pending_sources"] == []
+    assert service.issues() == []
     assert provider.downloads == 0
     assert rb.playlists["rb-existing"] == ["rb-one", "rb-two"]
+    provider.playlists["A"] = online("A", [])
+    service.sync()
+    assert rb.playlists["rb-existing"] == ["rb-two"]
 
 
-def test_reconcile_reuses_prepared_content_with_identical_audio(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["numeric-id"])
+def test_identical_audio_in_two_rekordbox_entries_needs_an_explicit_choice(world, library, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["numeric-id"])
     service.follow("A")
     service.sync()
     source = library.one("SELECT * FROM sources WHERE id='soundcloud:numeric-id'")
-    downloaded = library.one("SELECT * FROM tracks WHERE id=?", (source["track_id"],))
-    rb.tracks["rb-prepared"] = {
-        "id": "rb-prepared",
-        "title": "Human title",
-        "artist": "Actual artist",
-        "duration": 2,
-        "path": str(audio),
-        "cues": [111, 222],
-    }
+    downloaded = library.track(source["track_id"])
+    placed = downloaded["rb_id"]
+    prepared(rb, audio, ("rb-prepared", "Human title", "Actual artist", 2, [111, 222]))
     rb.playlists["rb-existing"] = ["rb-prepared"]
     service.follow("A", rb_id="rb-existing")
 
     plan = service.reconcile("A")
+    assert plan["exact"] == []
+    assert plan["ambiguous"][0]["candidates"][0]["evidence"] == "file-hash"
+    service.reconcile("A", apply=True)
+    assert library.track(downloaded["id"])["rb_id"] == placed
+    assert service.prune()["files"] == []
 
-    assert plan["exact"] == [
-        {
-            "source_id": "soundcloud:numeric-id",
-            "rb_content_id": "rb-prepared",
-            "title": "Human title",
-            "artist": "Actual artist",
-            "duration": 2,
-            "evidence": "file-hash",
-        }
-    ]
-    result = service.reconcile("A", apply=True)
-    assert result["status"] == "reconciled"
+    service.reconcile("A", apply=True, matches={"soundcloud:numeric-id": "rb-prepared"})
     assert provider.downloads == 1
-    assert library.one("SELECT rb_id FROM tracks WHERE id=?", (downloaded["id"],))[
-        "rb_id"
-    ] == "rb-prepared"
+    assert library.track(downloaded["id"])["rb_id"] == "rb-prepared"
+    assert library.track(downloaded["id"])["path"] == str(audio)
     assert rb.tracks["rb-prepared"]["cues"] == [111, 222]
+    assert service.prune()["files"] == [], "Rekordbox still plays the managed copy"
 
 
-def test_reconcile_applies_the_same_online_snapshot_it_reviews(library, audio):
-    service, provider, rb = setup(library, audio)
-    provider.playlists["A"] = snapshot("A", ["one"])
-    rb.tracks["rb-local"] = {
-        "id": "rb-local",
-        "title": "Local track",
-        "artist": "DJ",
-        "duration": 2,
-        "path": str(audio),
-        "cues": [123],
-    }
+def test_undecided_entry_with_audio_is_not_placed(world, library, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", [entry("x", title="Song", artist="DJ", duration=2)])
+    service.follow("A")
+    service.sync()
+    prepared(rb, audio, ("rb-one", "Song", "DJ", 2, [1]), ("rb-two", "Song", "DJ", 2, [2]))
+    rb.playlists["rb-existing"] = ["rb-one", "rb-two"]
+    service.follow("A", rb_id="rb-existing")
+    service.reconcile("A", apply=True)
+    assert rb.playlists["rb-existing"] == ["rb-one", "rb-two"]
+
+
+def test_reconcile_applies_the_same_online_snapshot_it_reviews(world, audio):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
+    prepared(rb, audio, ("rb-local", "Local track", "DJ", 2, [123]))
     rb.playlists["rb-existing"] = ["rb-local"]
     service.follow("A", rb_id="rb-existing")
-    provider.playlists["A"] = snapshot("A", [])
+    provider.playlists["A"] = online("A", [])
 
     result = service.reconcile("A", apply=True)
 
@@ -433,58 +309,74 @@ def test_reconcile_applies_the_same_online_snapshot_it_reviews(library, audio):
     assert rb.playlists["rb-existing"] == ["rb-local"]
 
 
-def test_reconcile_enriches_legacy_numeric_metadata_before_matching(
-    library, audio, tmp_path
-):
-    service, provider, rb = setup(library, audio)
-    online = snapshot("A", ["1922615624"])
-    online["entries"][0].update(
-        {"title": "1922615624", "artist": "", "duration": 2}
-    )
-    provider.playlists["A"] = online
+def test_reconcile_looks_up_missing_metadata_before_matching(world, library, audio, tmp_path):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", [entry("1922615624", title="", artist="")])
     service.follow("A")
     service.sync()
-    prepared = tmp_path / "prepared.wav"
-    prepared_bytes = bytearray(audio.read_bytes())
-    prepared_bytes[-8] ^= 1
-    prepared.write_bytes(prepared_bytes)
-    rb.tracks["rb-prepared"] = {
-        "id": "rb-prepared",
-        "title": "House On Fire",
-        "artist": "L.zwo",
-        "duration": 2,
-        "path": str(prepared),
-        "cues": [1234],
-    }
+    prepared_file = flipped(audio, tmp_path, "prepared.wav")
+    rb.add("rb-prepared", prepared_file, "House On Fire", "L.zwo", 2, [1234])
     rb.playlists["rb-existing"] = ["rb-prepared"]
     service.follow("A", rb_id="rb-existing")
+    provider.found["1922615624"] = ("L.zwo - House On Fire", "L.zwo")
 
-    def resolve(source):
-        provider.resolutions += 1
-        return {
-            "id": source["acquisition_id"],
-            "url": source["acquisition_url"],
-            "title": "L.zwo - House On Fire",
-            "artist": "L.zwo",
-            "duration": 2,
-            "downloader": "fake",
-            "settings": {},
-        }
-
-    provider.resolve = resolve
     plan = service.reconcile("A")
 
     assert plan["metadata_enriched"] == 1
     assert plan["suggested"][0]["source_id"] == "soundcloud:1922615624"
     assert plan["suggested"][0]["rb_content_id"] == "rb-prepared"
     assert rb.playlists["rb-existing"] == ["rb-prepared"]
-    provider.playlists["A"]["entries"][0]["duration"] = None
-    service.scan("A")
-    enriched = library.one(
-        "SELECT title,artist,duration FROM sources WHERE id='soundcloud:1922615624'"
-    )
-    assert enriched == {
-        "title": "L.zwo - House On Fire",
-        "artist": "L.zwo",
-        "duration": 2,
-    }
+    provider.found.clear()
+    provider.playlists["A"] = online("A", [entry("1922615624", title="", artist="", duration=None)])
+    again = service.reconcile("A")
+    assert again["suggested"][0]["rb_content_id"] == "rb-prepared", "lookup survives a refresh"
+
+
+def test_adopt_registers_in_place_and_skips_streaming(world, library, audio, tmp_path):
+    service, provider, rb = world
+    rb.add("rb-a", audio, "A", "DJ", 2, [1])
+    rb.add("rb-dup", tmp_path / "copy.wav", "A copy", "DJ", 2)
+    (tmp_path / "copy.wav").write_bytes(audio.read_bytes())
+    rb.add("rb-stream", "soundcloud:tracks:1", "Stream")
+
+    result = service.adopt()
+
+    statuses = {t["rb_id"]: t["status"] for t in result["tracks"]}
+    assert statuses == {"rb-a": "adopted", "rb-dup": "review", "rb-stream": "skipped"}
+    track = library.one("SELECT * FROM tracks WHERE rb_id='rb-a'")
+    assert track["path"] == str(audio)
+    assert not (library.root / "audio").exists()
+    assert {t["status"] for t in service.adopt()["tracks"]} >= {"in-library"}
+    moved = tmp_path / "moved.wav"
+    audio.rename(moved)
+    rb.tracks["rb-a"]["path"] = str(moved)
+    assert {t["rb_id"]: t["status"] for t in service.adopt()["tracks"]}["rb-a"] == "relocated"
+    assert library.track(track["id"])["path"] == str(moved)
+
+
+def test_unfollow_keeps_tracks_and_matches(world):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
+    service.follow("A")
+    service.sync()
+    service.unfollow("A")
+    assert service.status()["playlists"] == []
+    assert len(rb.playlists["soundcloud:A"]) == 1
+    provider.playlists["B"] = online("B", ["one"])
+    service.follow("B")
+    service.sync()
+    assert provider.downloads == 1
+
+
+def test_missing_local_audio_never_removes_a_playlist_entry(world, library):
+    service, provider, rb = world
+    provider.playlists["A"] = online("A", ["one"])
+    service.follow("A")
+    service.sync()
+    before = list(rb.playlists["soundcloud:A"])
+    track = library.one("SELECT * FROM tracks")
+    library.track_file(track).unlink()
+    provider.failure = fail("network-failed")
+    service.sync(offline=True)
+    service.sync()
+    assert rb.playlists["soundcloud:A"] == before

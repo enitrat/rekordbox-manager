@@ -4,11 +4,15 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rekordbox-manager"
-version = "0.1.0"
+version = "0.2.0"
 description = "Playlist acquisition, Rekordbox mirroring, and portable library snapshots"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "pyrekordbox==0.4.4",
+    "spotdl==4.5.0",
+    "yt-dlp>=2026.7.4",
+]
 
 [project.scripts]
 rbx = "rbx.cli:main"

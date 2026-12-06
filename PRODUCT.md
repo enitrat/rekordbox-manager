@@ -51,6 +51,7 @@ The product treats a recording, its online listings, its acquired audio, its pla
 - [CONTEXT.md](CONTEXT.md) defines the domain language.
 - [docs/adr](docs/adr) records architectural decisions and their tradeoffs.
 - [docs/reconciliation-ux.md](docs/reconciliation-ux.md) specifies the approved first-link reconciliation experience.
+- `tests/fixtures/v1-snapshot` is a snapshot written by the first release; the test suite restores it.
 - The September 2026 incident demonstrated that replacing playlist membership before establishing source-to-Rekordbox identity can hide prepared tracks and produce unusable numeric metadata. The original 24-entry prepared playlist was recovered, proving that membership must be changed independently from collection records and preparation.
 - No validated claim currently exists that every Rekordbox version, provider response, cloud destination, or alternate-source match can be handled automatically.
 

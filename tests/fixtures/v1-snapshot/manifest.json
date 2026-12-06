@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "id": "2026-12-06T21-15-18.083749+00-00-02040d98",
+  "created": "2026-12-06T21:15:18.088340+00:00",
+  "files": {
+    "library.sqlite": "0e3ca949bbb45d68c21b8714426cfef3b28c189132a6d50315cf1cfb3d1298f8",
+    "config.json": "0bee655f80c7156d27180ef3fb814b86c2f403ce537037c86a7c0930387c9ec4",
+    "library/audio/da/da9c28ce9c1d3a9b115820d69d3fef4adb116807bcc6530bf40724d81249bbbe.wav": "da9c28ce9c1d3a9b115820d69d3fef4adb116807bcc6530bf40724d81249bbbe",
+    "library/audio/00/009cb9be57c3cb2929361479b158bf177fbed7938b9a4d5be21b2ff69f30ab8a.wav": "009cb9be57c3cb2929361479b158bf177fbed7938b9a4d5be21b2ff69f30ab8a",
+    "library/audio/0b/0bbef49b08e29346848fc85f7701a12a432467e75e7aeafe88cac59cf5f7b741.wav": "0bbef49b08e29346848fc85f7701a12a432467e75e7aeafe88cac59cf5f7b741",
+    "external/9fd1926f85c3e3579b058b518606203e5c1649bc49e118e4e265cbc0aed37d15.wav": "9fd1926f85c3e3579b058b518606203e5c1649bc49e118e4e265cbc0aed37d15",
+    "rekordbox/master.db": "640d5a29abc01f6c1449338baa7c296d549720acaa7b71ff4a2c07c49ed86a24",
+    "rekordbox/masterPlaylists6.xml": "bd579386074532b92fd642dc7df2a650c6f4280ea3de7a453e834ff004b115be",
+    "rekordbox/share/PIONEER/USBANLZ/abc/ANLZ0000.DAT": "de686478e80ebd579853cf616e15f9c08fe62d24fae7167093b409fede3315dd"
+  },
+  "audio_paths": {
+    "/private/tmp/rbx-gen/work/RekordboxManager/audio/da/da9c28ce9c1d3a9b115820d69d3fef4adb116807bcc6530bf40724d81249bbbe.wav": "library/audio/da/da9c28ce9c1d3a9b115820d69d3fef4adb116807bcc6530bf40724d81249bbbe.wav",
+    "/private/tmp/rbx-gen/work/Music/adopted.wav": "library/audio/da/da9c28ce9c1d3a9b115820d69d3fef4adb116807bcc6530bf40724d81249bbbe.wav",
+    "/private/tmp/rbx-gen/work/RekordboxManager/audio/00/009cb9be57c3cb2929361479b158bf177fbed7938b9a4d5be21b2ff69f30ab8a.wav": "library/audio/00/009cb9be57c3cb2929361479b158bf177fbed7938b9a4d5be21b2ff69f30ab8a.wav",
+    "/private/tmp/rbx-gen/work/RekordboxManager/audio/0b/0bbef49b08e29346848fc85f7701a12a432467e75e7aeafe88cac59cf5f7b741.wav": "library/audio/0b/0bbef49b08e29346848fc85f7701a12a432467e75e7aeafe88cac59cf5f7b741.wav",
+    "/private/tmp/rbx-gen/work/Music/external.wav": "external/9fd1926f85c3e3579b058b518606203e5c1649bc49e118e4e265cbc0aed37d15.wav"
+  },
+  "streaming_only_ids": [
+    "rb-stream"
+  ],
+  "source_library": "/private/tmp/rbx-gen/work/RekordboxManager",
+  "source_rekordbox": "/private/tmp/rbx-gen/work/Pioneer/rekordbox",
+  "cloud_upload": "unverified"
+}
