@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .common import Problem, atomic_json, checked_path, digest, locked, now
 from .dependencies import bridge
@@ -93,7 +94,8 @@ def _backup(library, destination=None):
             mappings[adopted] = "library/" + track["path"]
     for track in inventory["tracks"]:
         raw_path = track["path"] or ""
-        if not raw_path or "://" in raw_path:
+        parsed_path = urlparse(raw_path)
+        if not raw_path or "://" in raw_path or parsed_path.scheme:
             streaming.append(track["id"])
             continue
         if raw_path in mappings:
